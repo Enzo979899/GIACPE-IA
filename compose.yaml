@@ -9,11 +9,12 @@ services:
       ROBOFLOW_INFERENCE_URL: http://roboflow:9001/infer/object_detection
       ROBOFLOW_MODEL_ID: weapons-detection-t9v67/1
       ROBOFLOW_CONFIDENCE: "0.50"
+      SPRING_BASE_URL: ${SPRING_BASE_URL:-}
+      SPRING_CAMERA_TOKEN: ${SPRING_CAMERA_TOKEN:-}
+      SPRING_VERIFY_TLS: ${SPRING_VERIFY_TLS:-true}
       NVIDIA_VISIBLE_DEVICES: all
     volumes:
       - giacpe_ia_models:/app/models
-      - giacpe_ia_videos:/app/videos
-      - giacpe_ia_results:/app/results
     depends_on:
       - roboflow
     networks:
@@ -34,8 +35,6 @@ services:
 
 volumes:
   giacpe_ia_models:
-  giacpe_ia_videos:
-  giacpe_ia_results:
   giacpe_ia_roboflow_cache:
 
 networks:
