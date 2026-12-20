@@ -16,5 +16,5 @@
     "recovered": {"type": ["boolean", "null"]}
   },
   "additionalProperties": false,
-  "description": "La prioridad no forma parte del contrato: se calcula en Spring."
+  "description": "La prioridad no forma parte del contrato: la calcula Spring."
 }
