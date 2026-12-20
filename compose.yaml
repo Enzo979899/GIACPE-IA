@@ -1,0 +1,42 @@
+services:
+  python:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    gpus: all
+    environment:
+      GIACPE_BASE: /app
+      ROBOFLOW_INFERENCE_URL: http://roboflow:9001/infer/object_detection
+      ROBOFLOW_MODEL_ID: weapons-detection-t9v67/1
+      ROBOFLOW_CONFIDENCE: "0.50"
+      SPRING_BASE_URL: ${SPRING_BASE_URL:-}
+      SPRING_CAMERA_TOKEN: ${SPRING_CAMERA_TOKEN:-}
+      SPRING_VERIFY_TLS: ${SPRING_VERIFY_TLS:-true}
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - giacpe_ia_models:/app/models
+    depends_on:
+      - roboflow
+    networks:
+      - giacpe-ia-internal
+    command: ["python", "-m", "giacpe_ai.http"]
+
+  roboflow:
+    image: roboflow/roboflow-inference-server-gpu:latest
+    pull_policy: missing
+    gpus: all
+    environment:
+      OFFLINE_MODE: "true"
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - giacpe_ia_roboflow_cache:/tmp/cache
+    networks:
+      - giacpe-ia-internal
+
+volumes:
+  giacpe_ia_models:
+  giacpe_ia_roboflow_cache:
+
+networks:
+  giacpe-ia-internal:
+    internal: true
