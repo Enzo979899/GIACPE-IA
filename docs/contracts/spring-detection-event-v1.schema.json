@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://giacpe.local/contracts/spring-detection-event-v1.schema.json",
+  "title": "Evento de detección Python a Spring v1",
+  "type": "object",
+  "required": ["eventId", "situationId", "kind", "sequence", "cameraId", "detectionType", "detectedAt"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "situationId": {"type": "string", "format": "uuid"},
+    "kind": {"enum": ["INICIO", "ACTUALIZACION", "FIN_SEGUIMIENTO"]},
+    "sequence": {"type": "object"},
+    "cameraId": {"type": "string", "format": "uuid"},
+    "detectionType": {"enum": ["GUN", "SMOKE", "FIRE", "FALL", "ASSAULT"]},
+    "detectedAt": {"type": "string", "format": "date-time"},
+    "endReason": {"type": ["string", "null"]},
+    "recovered": {"type": ["boolean", "null"]}
+  },
+  "additionalProperties": false,
+  "description": "La prioridad no forma parte del contrato: la calcula Spring."
+}
