@@ -19,7 +19,7 @@ services:
       - roboflow
     networks:
       - giacpe-ia-internal
-    command: ["sleep", "infinity"]
+    command: ["python", "-m", "giacpe_ai.http"]
 
   roboflow:
     image: roboflow/roboflow-inference-server-gpu:latest

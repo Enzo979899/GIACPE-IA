@@ -54,6 +54,13 @@ class SpringHttpGateway:
         url = os.environ.get("SPRING_DETECTION_EVENTS_URL", f"{self.base_url}/api/detection-events")
         self._request_json(url, payload)
 
+    def update_job_status(self, job: AnalysisJob, payload: dict) -> None:
+        url = os.environ.get(
+            "SPRING_JOB_STATUS_URL_TEMPLATE",
+            f"{self.base_url}/api/video-analysis/jobs/{{job_id}}/status",
+        ).format(job_id=job.job_id)
+        self._request_json(url, payload, token=job.video_token, method="PUT")
+
     def upload_evidence(self, event_id: UUID, evidence: Evidence) -> None:
         evidence_type = evidence.kind.lower()
         url = os.environ.get(
@@ -68,12 +75,13 @@ class SpringHttpGateway:
         )
         self._open(request)
 
-    def _request_json(self, url: str, payload: dict) -> None:
+    def _request_json(self, url: str, payload: dict, token: str | None = None,
+                      method: str = "POST") -> None:
         request = Request(
             url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=self._headers({"Content-Type": "application/json"}),
-            method="POST",
+            headers=self._headers({"Content-Type": "application/json"}, token=token),
+            method=method,
         )
         self._open(request)
 
@@ -84,8 +92,8 @@ class SpringHttpGateway:
             while chunk := response.read(1024 * 1024):
                 output.write(chunk)
 
-    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
-        headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
+    def _headers(self, extra: dict[str, str] | None = None, token: str | None = None) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {token or self.token}", "Accept": "application/json"}
         if extra:
             headers.update(extra)
         return headers

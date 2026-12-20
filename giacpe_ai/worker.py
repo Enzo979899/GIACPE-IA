@@ -43,7 +43,16 @@ def configured_analyzers():
 def run_payload(payload: dict) -> dict:
     job = AnalysisJob.from_dict(payload)
     gateway = SpringHttpGateway.from_env()
-    return AnalysisCoordinator(configured_analyzers(), gateway).process(job)
+    try:
+        result = AnalysisCoordinator(configured_analyzers(), gateway).process(job)
+    except Exception as error:
+        gateway.update_job_status(job, {
+            "status": "FAILED",
+            "error": str(error)[:500],
+        })
+        raise
+    gateway.update_job_status(job, {"status": "SUCCEEDED", "result": result})
+    return result
 
 
 def main() -> None:
