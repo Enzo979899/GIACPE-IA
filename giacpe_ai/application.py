@@ -45,8 +45,12 @@ class AnalysisCoordinator:
                 if qwen.review_decision == "SIN_INDICIOS" and self._has_candidates(results):
                     return self._suppress_by_qwen(job, results, video_path)
                 if qwen.review_decision == "POSIBLE_INCIDENTE":
-                    confirmed = tuple(qwen.context_document.payload.get("confirmedDetectionTypes", ())) \
-                        if qwen.context_document is not None and isinstance(qwen.context_document.payload, dict) else ()
+                    context = qwen.context_document.payload \
+                        if qwen.context_document is not None and isinstance(qwen.context_document.payload, dict) else {}
+                    confirmed = tuple(context.get("confirmedDetectionTypes", ()))
+                    start_second = context.get("confirmedStartSecond")
+                    if not isinstance(start_second, (int, float)) or start_second < 0:
+                        return self._pending_review(job, results, video_path, force=True)
                     if not confirmed:
                         candidate_types = {signal.detection_type.upper() for result in results
                                            for signal in result.signals if signal.alert_candidate
@@ -59,6 +63,9 @@ class AnalysisCoordinator:
                         else:
                             return self._pending_review(job, results, video_path, force=True)
                     results = self._filter_detection_types(results, confirmed)
+                    results = self._filter_observations_from_second(results, start_second)
+                    if not any((result.observations or result.signals) for result in results if result.model_id != qwen.model_id):
+                        return self._pending_review(job, results, video_path, force=True)
             tracking_results = [result for result in results if result.duration_seconds is not None]
             if tracking_results:
                 return self._send_tracks(job, results, tracking_results, video_path)
@@ -86,7 +93,7 @@ class AnalysisCoordinator:
         event_id = new_event_id()
         situation_id = job.situation_id or event_id
         primary = max(signals, key=lambda signal: signal.confidence)
-        payload = self._event_payload(job, event_id, situation_id, primary)
+        payload = self._event_payload(job, event_id, situation_id, primary, self._ai_report(results))
         evidence = self._evidence(results)
         result = {
             "jobId": str(job.job_id),
@@ -138,6 +145,7 @@ class AnalysisCoordinator:
         # el evaluador no puede decidir. El vídeo sigue perteneciendo a Spring.
         candidates = []
         evidence = list(self._evidence(results))
+        ai_report = self._ai_report(results)
         for model in results:
             for signal in model.signals:
                 if signal.alert_candidate and signal.detection_type.upper() in DETECTION_TYPES:
@@ -218,6 +226,12 @@ class AnalysisCoordinator:
             for result in results)
 
     @staticmethod
+    def _filter_observations_from_second(results: tuple[ModelResult, ...], start_second: float):
+        return tuple(replace(result,
+            observations=tuple(item for item in result.observations if item.second >= start_second))
+            for result in results)
+
+    @staticmethod
     def _ai_report(results: Iterable[ModelResult]) -> str | None:
         for result in results:
             if result.model_id != "qwen3-vl-2b-instruct" or result.context_document is None:
@@ -248,6 +262,7 @@ class AnalysisCoordinator:
         payloads = []
         operation_count = 0
         evidence = list(self._evidence(results))
+        ai_report = self._ai_report(results)
         used_evidence = set()
         eligible_evidence = set()
 
@@ -269,6 +284,8 @@ class AnalysisCoordinator:
                 }
                 if event.end_reason is not None:
                     payload["endReason"] = event.end_reason
+                if event.kind == "INICIO" and ai_report:
+                    payload["aiReport"] = ai_report
                 capture_kind = {"INICIO": "INITIAL_CAPTURE", "ACTUALIZACION": "UPDATE_CAPTURE"}.get(event.kind)
                 field = {"INITIAL_CAPTURE": "initialCapture", "UPDATE_CAPTURE": "updateCapture"}.get(capture_kind)
                 candidates = [i for i, item in enumerate(evidence)
@@ -348,7 +365,7 @@ class AnalysisCoordinator:
             "alertDecision": "ALERT_ALLOWED_BY_QWEN" if starts else "NO_DETECTOR_CANDIDATE",
             "events": sent, "models": [result.model_id for result in results],
             "contextDocuments": self._context_documents(results),
-            "aiReport": self._ai_report(results),
+            "aiReport": ai_report,
             "unassociatedEvidenceCount": len(retained), "unassociatedEvidenceIds": retained,
         }
         if self._outbox is not None and operation_count:
@@ -424,10 +441,10 @@ class AnalysisCoordinator:
 
     @staticmethod
     def _event_payload(
-        job: AnalysisJob, event_id: UUID, situation_id: UUID, signal: Signal
+        job: AnalysisJob, event_id: UUID, situation_id: UUID, signal: Signal, ai_report: str | None
     ) -> dict:
         # La prioridad no se envía: Spring la calcula con su propia política.
-        return {
+        payload = {
             "eventId": str(event_id),
             "situationId": str(situation_id),
             "kind": "INICIO",
@@ -436,6 +453,9 @@ class AnalysisCoordinator:
             "detectionType": signal.detection_type.upper(),
             "detectedAt": now_utc(),
         }
+        if ai_report:
+            payload["aiReport"] = ai_report
+        return payload
 
 
 class RecordingSpringGateway:

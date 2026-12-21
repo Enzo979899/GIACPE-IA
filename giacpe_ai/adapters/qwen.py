@@ -11,6 +11,9 @@ from ..domain import AnalysisJob, ContextDocument, ModelResult, Signal
 
 _VERDICT = re.compile(r"(?im)^\s*VALORACI[ÓO]N\s*:\s*(SIN_INDICIOS|POSIBLE_INCIDENTE|INDETERMINADO)\s*$")
 _CONFIRMED_TYPES = re.compile(r"(?im)^[ \t]*TIPOS_CONFIRMADOS[ \t]*:[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)$")
+_START_SECOND = re.compile(
+    r"(?im)^\s*MOMENTO_INICIO_APROXIMADO\s*:\s*(INDETERMINADO|[0-9]+(?:[.,][0-9]+)?)\s*(?:s(?:egundos?)?)?\s*$"
+)
 _DETECTION_TYPES = {"GUN", "SMOKE", "FIRE", "FALL", "ASSAULT"}
 _TYPE_ALIASES = {"PISTOLA": "GUN", "ARMA": "GUN", "WEAPON": "GUN", "GUN": "GUN",
                  "HUMO": "SMOKE", "SMOKE": "SMOKE", "FUEGO": "FIRE", "FIRE": "FIRE",
@@ -35,6 +38,14 @@ def parse_confirmed_detection_types(text: str) -> tuple[str, ...]:
         if detection_type in _DETECTION_TYPES and detection_type not in result:
             result.append(detection_type)
     return tuple(result)
+
+
+def parse_start_second(text: str) -> float | None:
+    values = _START_SECOND.findall(text)
+    if len(values) != 1 or values[0].upper() == "INDETERMINADO":
+        return None
+    value = float(values[0].replace(",", "."))
+    return value if math.isfinite(value) and value >= 0 else None
 
 
 def summarize_candidates(results: tuple[ModelResult, ...]) -> tuple[list[dict], list[float]]:
@@ -92,8 +103,12 @@ class QwenContextAnalyzer:
                 raise ValueError("Empty contextual report")
             verdict = parse_verdict(text)
             confirmed = parse_confirmed_detection_types(text)
+            start_second = parse_start_second(text)
+            if verdict == "POSIBLE_INCIDENTE" and start_second is None:
+                verdict = "INDETERMINADO"
             payload.update({"verdict": verdict, "status": "AVAILABLE",
-                            "confirmedDetectionTypes": list(confirmed)})
+                            "confirmedDetectionTypes": list(confirmed),
+                            "confirmedStartSecond": start_second})
             signals = tuple(Signal(kind, 1.0, self.model_id) for kind in confirmed) \
                 if verdict == "POSIBLE_INCIDENTE" else ()
             return ModelResult(model_id=self.model_id,

@@ -69,7 +69,8 @@ class ArchitectureTests(unittest.TestCase):
         fall = ModelResult("detector2", observations=(Observation("FALL", 0, (20, 0, 30, 10)),), duration_seconds=1)
         qwen = ModelResult("qwen3-vl-2b-instruct", review_decision="POSIBLE_INCIDENTE",
             signals=(Signal("GUN", 1.0, "qwen"),),
-            context_document=ContextDocument("qwen.context.es.v1", {"confirmedDetectionTypes": ["GUN"], "text": "x", "verdict": "POSIBLE_INCIDENTE"}))
+            context_document=ContextDocument("qwen.context.es.v1", {"confirmedDetectionTypes": ["GUN"],
+                "confirmedStartSecond": 0, "text": "x", "verdict": "POSIBLE_INCIDENTE"}))
         result = AnalysisCoordinator([FakeAnalyzer("detector", gun), FakeAnalyzer("detector2", fall), FakeAnalyzer("qwen3-vl-2b-instruct", qwen)], gateway).process(make_job())
         self.assertEqual({event["detectionType"] for event in result["events"]}, {"GUN"})
 
@@ -77,11 +78,21 @@ class ArchitectureTests(unittest.TestCase):
         gateway = FakeGateway()
         detector = ModelResult("detector", signals=(Signal("GUN", 0.8, "detector"),))
         qwen = ModelResult("qwen3-vl-2b-instruct", review_decision="POSIBLE_INCIDENTE",
-            context_document=ContextDocument("qwen.context.es.v1", {"text": "Posible arma", "verdict": "POSIBLE_INCIDENTE"}))
+            context_document=ContextDocument("qwen.context.es.v1", {"text": "Posible arma",
+                "confirmedStartSecond": 0, "verdict": "POSIBLE_INCIDENTE"}))
         result = AnalysisCoordinator([FakeAnalyzer("detector", detector), FakeAnalyzer("qwen3-vl-2b-instruct", qwen)], gateway).process(make_job())
         self.assertEqual(result["status"], "ALERT_SENT")
         self.assertEqual(result["alertDecision"], "ALERT_ALLOWED_BY_QWEN")
         self.assertEqual(gateway.events[0]["detectionType"], "GUN")
+
+    def test_qwen_report_is_attached_to_the_start_event(self):
+        gateway = FakeGateway()
+        detector = ModelResult("detector", signals=(Signal("GUN", 0.8, "detector"),))
+        qwen = ModelResult("qwen3-vl-2b-instruct", review_decision="POSIBLE_INCIDENTE",
+            context_document=ContextDocument("qwen.context.es.v1", {"text": "Informe automático de Qwen",
+                "confirmedStartSecond": 0}))
+        AnalysisCoordinator([FakeAnalyzer("detector", detector), FakeAnalyzer("qwen3-vl-2b-instruct", qwen)], gateway).process(make_job())
+        self.assertEqual(gateway.events[0]["aiReport"], "Informe automático de Qwen")
 
     def test_requested_but_unconfigured_qwen_is_unavailable(self):
         job = replace(make_job(), requested_models=("detector", "qwen3-vl-2b-instruct"))

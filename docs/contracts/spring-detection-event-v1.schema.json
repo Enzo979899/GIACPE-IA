@@ -14,6 +14,7 @@
     "detectedAt": {"type": "string", "format": "date-time"},
     "endReason": {"type": ["string", "null"]},
     "recovered": {"type": ["boolean", "null"]},
+    "aiReport": {"type": "string", "minLength": 1, "maxLength": 20000},
     "initialCapture": {"$ref": "#/$defs/capture"},
     "updateCapture": {"$ref": "#/$defs/capture"}
   },
@@ -42,6 +43,10 @@
         "properties": {"endReason": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "\\S"}}
       },
       "else": {"properties": {"endReason": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "INICIO"}}, "required": ["kind"]},
+      "else": {"not": {"required": ["aiReport"]}}
     }
   ],
   "additionalProperties": false,

@@ -55,6 +55,12 @@ Escribe solo tipos de la lista de propuestas que estén respaldados por la
 imagen, separados por comas. Si no hay ninguno, escribe NINGUNO. No conviertas
 una propuesta en confirmación sin evidencia visual.
 
+MOMENTO_INICIO_APROXIMADO:
+Escribe en segundos el primer momento en el que el tipo confirmado se ve
+claramente en el vídeo. No uses el primer momento propuesto por otro detector
+si la imagen no lo respalda. Si no puedes determinarlo con claridad, escribe
+INDETERMINADO.
+
 JUSTIFICACIÓN:
 Explica brevemente la valoración.
 """
