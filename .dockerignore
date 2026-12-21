@@ -2,6 +2,7 @@
 .gitignore
 .idea
 .venv
+.giacpe-state
 venv
 __pycache__
 *.py[cod]

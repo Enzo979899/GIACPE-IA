@@ -11,10 +11,13 @@ services:
       ROBOFLOW_CONFIDENCE: "0.50"
       SPRING_BASE_URL: ${SPRING_BASE_URL:-}
       SPRING_CAMERA_TOKEN: ${SPRING_CAMERA_TOKEN:-}
+      SPRING_CAMERA_TOKENS_JSON: ${SPRING_CAMERA_TOKENS_JSON:-}
+      GIACPE_PENDING_DB: /app/state/pending.sqlite3
       SPRING_VERIFY_TLS: ${SPRING_VERIFY_TLS:-true}
       NVIDIA_VISIBLE_DEVICES: all
     volumes:
-      - giacpe_ia_models:/app/models
+      - giacpe_ia_models:/app/models:ro
+      - giacpe_ia_pending:/app/state
     depends_on:
       - roboflow
     networks:
@@ -34,8 +37,13 @@ services:
       - giacpe-ia-internal
 
 volumes:
+  giacpe_ia_pending:
   giacpe_ia_models:
+    name: giacpe_ia_models
+    external: true
   giacpe_ia_roboflow_cache:
+    name: giacpe_ia_roboflow_cache
+    external: true
 
 networks:
   giacpe-ia-internal:

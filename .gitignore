@@ -29,3 +29,5 @@ results/
 *.jpg
 *.jpeg
 *.png
+# Entregas pendientes; no contiene vídeos ni tokens.
+.giacpe-state/

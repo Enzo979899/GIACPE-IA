@@ -18,22 +18,42 @@ Roboflow se alcanza mediante Docker DNS:
 http://roboflow:9001/infer/object_detection
 ```
 
-No se publican puertos al host. `127.0.0.1` no debe usarse para conectar desde Python a
-Roboflow dentro de Compose.
+El Compose base no publica puertos. El complemento local expone únicamente
+Python en `127.0.0.1:8090`. Roboflow permanece en la red interna.
 
 ## Preparación
 
-Desde PowerShell, con Docker Desktop iniciado:
+Con Docker Desktop y GPU NVIDIA, comprueba los volúmenes externos
+`giacpe_ia_models` y `giacpe_ia_roboflow_cache`. Si falta el primero,
+ejecuta `.\scripts\seed-volumes.ps1`. El segundo debe contener la caché
+offline de `weapons-detection-t9v67/1`.
 
-```powershell
-.\scripts\seed-volumes.ps1
-docker compose up -d --build
+### Spring en IntelliJ y Python en Docker Desktop
+
+En el archivo local `.env` de GIACPE-AI configura:
+
+```dotenv
+SPRING_BASE_URL=http://host.docker.internal:8080
+SPRING_CAMERA_TOKEN=<token de la cámara activa de prueba>
 ```
 
-Configura `SPRING_BASE_URL` y `SPRING_CAMERA_TOKEN` en un `.env` local (excluido de
-Git) cuando el endpoint de trabajos esté disponible. El token se envía como
-Bearer al endpoint de detecciones, igual que exige el backend. La integración
-usa llamadas HTTPS salientes; no se publican puertos.
+El token es el secreto de la cámara (32 bytes aleatorios en Base64 URL sin
+relleno, 43 caracteres). Configura su SHA-256 hexadecimal en Spring bajo
+`giacpe.detection-ingestion.camera-token-hashes.<UUID de cámara>`. Usa la misma
+cámara para la carga. No subas el token a Git. La URL de Spring debe coincidir
+con `GIACPE_VIDEO_DOWNLOAD_BASE_URL` del backend. El valor predeterminado
+de `GIACPE_AI_BASE_URL` en Spring es `http://localhost:8090`.
+
+Desde PowerShell, en GIACPE-AI:
+
+```powershell
+docker compose -f compose.yaml -f compose.local.yaml up -d --build
+docker compose -f compose.yaml -f compose.local.yaml ps
+```
+
+La carga normal guarda el MP4 y el resultado en PostgreSQL. Para pruebas sin
+persistencia, usa una instancia de Spring con una base desechable y sin
+volúmenes persistentes de datos. No publiques el receptor HTTP de trabajos en Internet.
 
 La GPU se puede comprobar sin procesar vídeos:
 

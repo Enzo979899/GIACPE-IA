@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 from uuid import UUID, uuid4
 
+from .tracking import Observation
+
 
 @dataclass(frozen=True)
 class AnalysisJob:
@@ -72,6 +74,8 @@ class Evidence:
     media_type: str
     content: bytes
     kind: str = "INITIAL_CAPTURE"
+    observation: Observation | None = None
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,9 @@ class ModelResult:
     context_document: ContextDocument | None = None
     evidence: tuple[Evidence, ...] = ()
     metrics: Mapping[str, Any] = field(default_factory=dict)
+    observations: tuple[Observation, ...] = ()
+    duration_seconds: float | None = None
+    review_decision: str | None = None
 
 
 def now_utc() -> str:

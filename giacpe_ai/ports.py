@@ -25,3 +25,6 @@ class SpringGateway(Protocol):
 
     def upload_evidence(self, event_id: UUID, evidence: Evidence) -> None:
         """Entrega una evidencia a Spring para que este la persista."""
+
+    def upload_unassociated_evidence(self, item: dict) -> None:
+        """Conserva una evidencia que aún no puede asociarse de forma segura."""
