@@ -10,11 +10,40 @@
     "kind": {"enum": ["INICIO", "ACTUALIZACION", "FIN_SEGUIMIENTO"]},
     "sequence": {"type": "integer", "minimum": 1},
     "cameraId": {"type": "string", "format": "uuid"},
-    "detectionType": {"enum": ["GUN", "SMOKE", "FIRE", "FALL", "ASSAULT"]},
+    "detectionType": {"type": "string", "minLength": 1, "maxLength": 255},
     "detectedAt": {"type": "string", "format": "date-time"},
     "endReason": {"type": ["string", "null"]},
-    "recovered": {"type": ["boolean", "null"]}
+    "recovered": {"type": ["boolean", "null"]},
+    "initialCapture": {"$ref": "#/$defs/capture"},
+    "updateCapture": {"$ref": "#/$defs/capture"}
   },
+  "$defs": {
+    "capture": {
+      "oneOf": [
+        {"type": "object", "required": ["failure"], "properties": {"failure": {"enum": ["GENERATION_FAILED", "DELIVERY_FAILED"]}}, "additionalProperties": false},
+        {"type": "object", "required": ["mediaType", "contentBase64"], "properties": {"mediaType": {"enum": ["image/jpeg", "image/png"]}, "contentBase64": {"type": "string", "minLength": 1}}, "additionalProperties": false}
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "INICIO"}}, "required": ["kind"]},
+      "then": {"properties": {"sequence": {"const": 1}}},
+      "else": {"properties": {"sequence": {"minimum": 2}}, "not": {"required": ["initialCapture"]}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "ACTUALIZACION"}}, "required": ["kind"]},
+      "else": {"not": {"required": ["updateCapture"]}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "FIN_SEGUIMIENTO"}}, "required": ["kind"]},
+      "then": {
+        "required": ["endReason"],
+        "properties": {"endReason": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "\\S"}}
+      },
+      "else": {"properties": {"endReason": {"type": "null"}}}
+    }
+  ],
   "additionalProperties": false,
   "description": "La prioridad no forma parte del contrato: la calcula Spring."
 }

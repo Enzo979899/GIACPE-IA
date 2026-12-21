@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -9,6 +10,7 @@ from uuid import uuid4
 from giacpe_ai.adapters.roboflow import RoboflowAnalyzer
 from giacpe_ai.application import AnalysisCoordinator
 from giacpe_ai.domain import AnalysisJob, ContextDocument, ModelResult, Signal
+from giacpe_ai.tracking import Observation
 from giacpe_ai.worker import configured_analyzers, run_payload
 
 
@@ -47,6 +49,65 @@ def make_job():
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_qwen_suppresses_detector_candidates_and_keeps_evidence(self):
+        gateway = FakeGateway()
+        gateway.upload_unassociated_evidence = Mock()
+        detector = ModelResult("detector", observations=(Observation("GUN", 2.0, (1, 2, 3, 4), 0.8),),
+                               duration_seconds=10.0)
+        context = ModelResult("qwen3-vl-2b-instruct", review_decision="SIN_INDICIOS",
+            context_document=ContextDocument("qwen.context.es.v1", {"status": "AVAILABLE", "verdict": "SIN_INDICIOS", "text": "No se observa arma."}))
+        coordinator = AnalysisCoordinator([FakeAnalyzer("detector", detector), FakeAnalyzer("qwen3-vl-2b-instruct", context)], gateway)
+        with patch("giacpe_ai.application.initial_capture", return_value={"mediaType": "image/jpeg", "contentBase64": "anBn"}):
+            result = coordinator.process(make_job())
+        self.assertEqual(result["alertDecision"], "SUPPRESSED_BY_QWEN")
+        self.assertEqual(gateway.events, [])
+        self.assertGreaterEqual(gateway.upload_unassociated_evidence.call_count, 1)
+
+    def test_qwen_confirmed_type_is_the_only_type_tracked(self):
+        gateway = FakeGateway()
+        gun = ModelResult("detector", observations=(Observation("GUN", 0, (0, 0, 10, 10)),), duration_seconds=1)
+        fall = ModelResult("detector2", observations=(Observation("FALL", 0, (20, 0, 30, 10)),), duration_seconds=1)
+        qwen = ModelResult("qwen3-vl-2b-instruct", review_decision="POSIBLE_INCIDENTE",
+            signals=(Signal("GUN", 1.0, "qwen"),),
+            context_document=ContextDocument("qwen.context.es.v1", {"confirmedDetectionTypes": ["GUN"], "text": "x", "verdict": "POSIBLE_INCIDENTE"}))
+        result = AnalysisCoordinator([FakeAnalyzer("detector", gun), FakeAnalyzer("detector2", fall), FakeAnalyzer("qwen3-vl-2b-instruct", qwen)], gateway).process(make_job())
+        self.assertEqual({event["detectionType"] for event in result["events"]}, {"GUN"})
+
+    def test_qwen_possible_incident_allows_single_detector_type(self):
+        gateway = FakeGateway()
+        detector = ModelResult("detector", signals=(Signal("GUN", 0.8, "detector"),))
+        qwen = ModelResult("qwen3-vl-2b-instruct", review_decision="POSIBLE_INCIDENTE",
+            context_document=ContextDocument("qwen.context.es.v1", {"text": "Posible arma", "verdict": "POSIBLE_INCIDENTE"}))
+        result = AnalysisCoordinator([FakeAnalyzer("detector", detector), FakeAnalyzer("qwen3-vl-2b-instruct", qwen)], gateway).process(make_job())
+        self.assertEqual(result["status"], "ALERT_SENT")
+        self.assertEqual(result["alertDecision"], "ALERT_ALLOWED_BY_QWEN")
+        self.assertEqual(gateway.events[0]["detectionType"], "GUN")
+
+    def test_requested_but_unconfigured_qwen_is_unavailable(self):
+        job = replace(make_job(), requested_models=("detector", "qwen3-vl-2b-instruct"))
+        detector = ModelResult("detector", signals=(Signal("GUN", 0.9, "detector"),))
+        gateway = FakeGateway()
+        result = AnalysisCoordinator([FakeAnalyzer("detector", detector)], gateway).process(job)
+        self.assertEqual(result["status"], "PENDING_HUMAN_REVIEW")
+        self.assertEqual(result["contextDocuments"][0]["payload"]["status"], "UNAVAILABLE")
+        self.assertEqual(gateway.events, [])
+
+    def test_indeterminate_review_preserves_candidate_without_alert(self):
+        gateway = FakeGateway()
+        gateway.upload_unassociated_evidence = Mock()
+        detector = ModelResult("detector", observations=(Observation("GUN", 2.0, (1, 2, 3, 4), 0.8),),
+                               duration_seconds=10.0)
+        context = ModelResult("qwen", context_document=ContextDocument("qwen.context.es.v1",
+            {"status": "UNAVAILABLE", "verdict": "INDETERMINADO"}), review_decision="INDETERMINADO")
+        coordinator = AnalysisCoordinator([FakeAnalyzer("detector", detector), FakeAnalyzer("qwen", context)], gateway)
+        with patch("giacpe_ai.application.initial_capture", return_value={"mediaType": "image/jpeg", "contentBase64": "anBn"}):
+            result = coordinator.process(make_job())
+        self.assertEqual(result["status"], "PENDING_HUMAN_REVIEW")
+        self.assertEqual(result["candidates"][0]["detectionType"], "GUN")
+        self.assertEqual(result["unassociatedEvidenceCount"], 1)
+        self.assertEqual(gateway.events, [])
+        self.assertEqual(gateway.upload_unassociated_evidence.call_count, 1)
+
     def test_incomplete_roboflow_analysis_is_not_a_negative_detection(self):
         detector = Mock()
         detector.analizar_video.return_value = {"complete": False, "error": "inference unavailable"}
@@ -98,6 +159,8 @@ class ArchitectureTests(unittest.TestCase):
         analyzers = configured_analyzers()
         for analyzer in analyzers:
             analyzer.analyze = Mock(return_value=ModelResult(model_id=analyzer.model_id))
+            if hasattr(analyzer, "analyze_with_candidates"):
+                analyzer.analyze_with_candidates = Mock(return_value=ModelResult(model_id=analyzer.model_id))
         job = replace(make_job(), requested_models=requested)
         result = AnalysisCoordinator(analyzers, FakeGateway()).process(job)
         self.assertEqual(result["models"], list(requested))
@@ -111,11 +174,15 @@ class ArchitectureTests(unittest.TestCase):
         configured.return_value = [FakeAnalyzer("roboflow", ModelResult(
             model_id="roboflow", signals=(Signal("GUN", 0.9, "roboflow"),),
         ))]
-        result = run_payload({
-            "jobId": str(uuid4()), "cameraId": str(uuid4()), "videoId": str(uuid4()),
-            "videoDownloadUrl": "https://spring.example/video", "videoToken": "test",
-        })
+        gateway.complete_delivery = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict("os.environ", {"GIACPE_PENDING_DB": str(Path(directory) / "pending.sqlite3")}):
+                result = run_payload({
+                    "jobId": str(uuid4()), "cameraId": str(uuid4()), "videoId": str(uuid4()),
+                    "videoDownloadUrl": "https://spring.example/video", "videoToken": "test",
+                })
         self.assertEqual(result["status"], "ALERT_SENT")
         self.assertEqual([call.args[1] for call in gateway.update_job_status.call_args_list], [
-            {"status": "RUNNING"}, {"status": "SUCCEEDED", "result": result},
+            {"status": "RUNNING"},
         ])
+        gateway.complete_delivery.assert_called_once()

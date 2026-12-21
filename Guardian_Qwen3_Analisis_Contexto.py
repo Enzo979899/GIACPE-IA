@@ -15,10 +15,10 @@ import time
 from pathlib import Path
 
 import cv2
-import numpy as np
 import torch
 from PIL import Image
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
+from giacpe_ai.sampling import sample_frame_indices
 
 BASE = Path(os.getenv("GIACPE_BASE", Path(__file__).resolve().parent))
 MODEL_DIR = BASE / "models" / "Qwen3-VL-2B-Instruct"
@@ -32,7 +32,9 @@ Recibirás 8 imágenes ordenadas cronológicamente que representan distintos
 momentos de una misma grabación. Comprende la situación general sin buscar
 incidentes a toda costa. Identifica la actividad principal, comprueba indicios
 visuales concretos de agresión física, armas, caídas u otros incidentes y no
-inventes movimientos ni intenciones.
+inventes movimientos, identidades ni intenciones. Las propuestas de otros modelos
+son hipótesis, no hechos; contrástalas con lo visible. Si la imagen no permite
+decidir con suficiente claridad, indica INDETERMINADO.
 
 RESPONDE EN ESPAÑOL, BREVEMENTE, CON ESTE FORMATO:
 
@@ -48,12 +50,17 @@ Indica SÍ, NO o INDETERMINADO y describe solo la evidencia concreta.
 VALORACIÓN:
 Elige SIN_INDICIOS, POSIBLE_INCIDENTE o INDETERMINADO.
 
+TIPOS_CONFIRMADOS:
+Escribe solo tipos de la lista de propuestas que estén respaldados por la
+imagen, separados por comas. Si no hay ninguno, escribe NINGUNO. No conviertas
+una propuesta en confirmación sin evidencia visual.
+
 JUSTIFICACIÓN:
 Explica brevemente la valoración.
 """
 
 
-def extract_sample_frames(video_path: Path) -> tuple[list[tuple[float, Image.Image]], float, int]:
+def extract_sample_frames(video_path: Path, candidate_seconds=()) -> tuple[list[tuple[float, Image.Image]], float, int]:
     """Extrae imágenes en memoria; nunca las escribe en disco."""
 
     cap = cv2.VideoCapture(str(video_path))
@@ -64,7 +71,7 @@ def extract_sample_frames(video_path: Path) -> tuple[list[tuple[float, Image.Ima
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if fps <= 0 or total <= 0:
             raise RuntimeError("El vídeo no proporciona FPS o fotogramas válidos")
-        indices = sorted(set(int(round(i)) for i in np.linspace(0, total - 1, NUM_FRAMES)))
+        indices = sample_frame_indices(total, fps, candidate_seconds, NUM_FRAMES)
         sample = []
         for position, frame_number in enumerate(indices, 1):
             cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
@@ -84,7 +91,7 @@ def extract_sample_frames(video_path: Path) -> tuple[list[tuple[float, Image.Ima
         cap.release()
 
 
-def analizar_video(video_path: Path, model_dir: Path = MODEL_DIR) -> dict:
+def analizar_video(video_path: Path, model_dir: Path = MODEL_DIR, detector_context=None, candidate_seconds=()) -> dict:
     """Devuelve un documento contextual sin producir ningún archivo local."""
 
     if not video_path.is_file():
@@ -95,8 +102,11 @@ def analizar_video(video_path: Path, model_dir: Path = MODEL_DIR) -> dict:
         raise RuntimeError("CUDA no disponible; Qwen está configurado para la GPU NVIDIA")
 
     start = time.perf_counter()
-    samples, fps, total = extract_sample_frames(video_path)
+    samples, fps, total = extract_sample_frames(video_path, candidate_seconds)
     content = [{"type": "text", "text": PROMPT}]
+    if detector_context:
+        content.append({"type": "text", "text": "Propuestas no verificadas de otros detectores: "
+                        + json.dumps(detector_context, ensure_ascii=False)})
     for index, (seconds, image) in enumerate(samples, 1):
         content.append({"type": "text", "text": f"Fotograma {index} (tiempo aproximado: {seconds:.2f} segundos):"})
         content.append({"type": "image", "image": image})

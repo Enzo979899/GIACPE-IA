@@ -13,6 +13,7 @@ from .adapters.yolo11m import Yolo11mAnalyzer
 from .application import AnalysisCoordinator
 from .domain import AnalysisJob
 from .infrastructure import SpringHttpGateway
+from .outbox import PendingEventStore
 
 
 def configured_analyzers():
@@ -38,15 +39,43 @@ def configured_analyzers():
 def run_payload(payload: dict) -> dict:
     job = AnalysisJob.from_dict(payload)
     gateway = SpringHttpGateway.from_env()
+    outbox = None
+    started = False
     try:
+        gateway = SpringHttpGateway.from_env(job.camera_id)
+        outbox = PendingEventStore.from_env()
+        if outbox.has_job(job.job_id):
+            try:
+                outbox.deliver(job.job_id, gateway)
+                return {"jobId": str(job.job_id), "status": "DELIVERY_RECOVERED"}
+            except Exception:
+                return {"jobId": str(job.job_id), "status": "DELIVERY_PENDING"}
         gateway.update_job_status(job, {"status": "RUNNING"})
-        result = AnalysisCoordinator(configured_analyzers(), gateway).process(job)
-        gateway.update_job_status(job, {"status": "SUCCEEDED", "result": result})
+        started = True
+        coordinator = AnalysisCoordinator(configured_analyzers(), gateway, outbox)
+        result = coordinator.process(job)
+        if coordinator.delivery_queued:
+            try:
+                outbox.deliver(job.job_id, gateway)
+            except Exception:
+                # El lote está confirmado en disco. El recuperador volverá a
+                # enviarlo; no marcamos el trabajo como fallido ni completado.
+                return {**result, "deliveryStatus": "PENDING"}
+        else:
+            gateway.update_job_status(job, {"status": "SUCCEEDED", "result": result})
+            outbox.forget_job(job.job_id)
     except Exception as error:
-        gateway.update_job_status(job, {
-            "status": "FAILED",
-            "error": str(error)[:500],
-        })
+        if outbox is not None:
+            try:
+                if outbox.has_job(job.job_id):
+                    return {"jobId": str(job.job_id), "status": "DELIVERY_PENDING"}
+            except Exception:
+                # El estado de la cola es incierto: no invalidar una entrega durable.
+                return {"jobId": str(job.job_id), "status": "DELIVERY_PENDING"}
+        if started:
+            gateway.update_job_status(job, {"status": "FAILED", "error": str(error)[:500]})
+            if outbox is not None:
+                outbox.forget_job(job.job_id)
         raise
     return result
 
@@ -55,7 +84,8 @@ def main() -> None:
     raw = sys.stdin.read()
     if not raw.strip():
         raise SystemExit("Se esperaba un analysis-job JSON por stdin")
-    print(json.dumps(run_payload(json.loads(raw)), ensure_ascii=False), flush=True)
+    with PendingEventStore.from_env().worker_lock():
+        print(json.dumps(run_payload(json.loads(raw)), ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

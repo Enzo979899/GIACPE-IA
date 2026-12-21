@@ -2,13 +2,16 @@
 
 import json
 import threading
+import tempfile
 import unittest
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 from uuid import uuid4
+from pathlib import Path
 
-from giacpe_ai.http import AnalysisJobHandler
+from giacpe_ai.http import AnalysisJobHandler, JobRunner
+from giacpe_ai.outbox import PendingEventStore
 
 
 class JobHttpTests(unittest.TestCase):
@@ -16,7 +19,10 @@ class JobHttpTests(unittest.TestCase):
         env = patch.dict("os.environ", SPRING_BASE_URL="http://spring:8080", SPRING_CAMERA_TOKEN="test")
         env.start()
         self.addCleanup(env.stop)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), AnalysisJobHandler)
+        self.server.runner = JobRunner(PendingEventStore(Path(directory.name) / "pending.sqlite3"))
         self.addCleanup(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
@@ -42,6 +48,9 @@ class JobHttpTests(unittest.TestCase):
             self.assertEqual(self.send(), (202, {"jobId": self.job["jobId"], "status": "ACCEPTED"}))
             self.assertTrue(received.wait(timeout=2))
             worker.assert_called_once_with(self.job)
+            stored = self.server.runner.store.accepted_jobs()
+            self.assertEqual(stored[0]["jobId"], self.job["jobId"])
+            self.assertNotIn("videoToken", stored[0])
 
     def test_rejects_chunked_body_and_unrelated_url_before_dispatch(self):
         with patch("giacpe_ai.http.run_payload") as worker:
@@ -49,3 +58,25 @@ class JobHttpTests(unittest.TestCase):
             self.job["videoDownloadUrl"] = "http://other/video"
             self.assertEqual(self.send()[0], 400)
             worker.assert_not_called()
+
+    def test_persistence_failure_prevents_acceptance(self):
+        with patch.object(self.server.runner.store, "remember_job", side_effect=OSError("disk")), \
+             patch("giacpe_ai.http.run_payload") as worker:
+            self.assertEqual(self.send()[0], 503)
+            worker.assert_not_called()
+
+    def test_duplicate_job_does_not_run_twice_and_changed_payload_is_rejected(self):
+        entered, release = threading.Event(), threading.Event()
+        def wait_for_release(payload):
+            entered.set()
+            release.wait(timeout=2)
+        try:
+            with patch("giacpe_ai.http.run_payload", side_effect=wait_for_release) as worker:
+                self.assertEqual(self.send()[0], 202)
+                self.assertTrue(entered.wait(timeout=2))
+                self.assertEqual(self.send()[0], 202)
+                self.job["videoId"] = str(uuid4())
+                self.assertEqual(self.send()[0], 409)
+                self.assertEqual(worker.call_count, 1)
+        finally:
+            release.set()

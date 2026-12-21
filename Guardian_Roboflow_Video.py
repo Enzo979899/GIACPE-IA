@@ -55,7 +55,7 @@ def detectar(frame, numero: int) -> dict:
     return result
 
 
-def analizar_video(video_path: Path) -> dict:
+def analizar_video(video_path: Path, frame_callback=None) -> dict:
     """Procesa todos los fotogramas y devuelve un resultado que el worker enviará a Spring."""
 
     if not video_path.is_file():
@@ -90,11 +90,15 @@ def analizar_video(video_path: Path) -> dict:
             if predictions:
                 frames_with_detection += 1
                 class_counts.update(str(item.get("class", "unknown")) for item in predictions)
-            records.append({
+            record = {
                 "frame": frame_number,
                 "second": round((frame_number - 1) / fps, 3),
                 "predictions": predictions,
-            })
+            }
+            if frame_callback is None:
+                records.append(record)
+            else:
+                frame_callback(record)
             if frame_number % MOSTRAR_PROGRESO_CADA == 0:
                 print(
                     f"Fotogramas: {frame_number}/{estimated or '?'} | con detecciones: {frames_with_detection}",
@@ -115,7 +119,7 @@ def analizar_video(video_path: Path) -> dict:
         "fps": fps,
         "resolution": {"width": width, "height": height},
         "framesEstimated": estimated,
-        "framesProcessed": len(records),
+        "framesProcessed": frame_number,
         "framesWithDetections": frames_with_detection,
         "detectionsByClass": dict(class_counts),
         "processingSeconds": round(time.perf_counter() - started, 2),
