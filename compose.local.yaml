@@ -1,0 +1,14 @@
+# Spring en el host, Roboflow solo en la red interna.
+services:
+  python:
+    environment:
+      GIACPE_AI_HOST: "0.0.0.0"
+      SPRING_BASE_URL: ${SPRING_BASE_URL:-http://host.docker.internal:8080}
+    ports:
+      - "127.0.0.1:8090:8090"
+    networks:
+      - spring-local
+
+networks:
+  spring-local:
+    driver: bridge

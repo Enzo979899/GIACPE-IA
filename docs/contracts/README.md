@@ -13,13 +13,15 @@ Los modelos se conectan mediante adaptadores. Qwen puede producir un
 no crea una alerta por sí solo. Cambiar Qwen por otro modelo o cambiar el tipo de
 documento no debe modificar el coordinador.
 
-## Estado actual
+## Envío y seguimiento
 
-El backend ya expone `POST /api/detection-events` y la entrega de evidencias. La
-API de creación/solicitud de `analysis-job` aún debe cerrarse en GIACPE; por eso
-esta rama deja preparado el cliente y no inventa un endpoint de polling.
+Spring envía el trabajo a `POST /api/analysis-jobs` con `Content-Length` explícito
+(máximo 64 KiB de JSON). Los identificadores son `yolo11m`, `roboflow` y
+`qwen3-vl-2b-instruct`. Un HTTP 202 indica que Python aceptó la solicitud.
 
-El coordinador conserva los documentos de contexto como `documentType` y
-`payload` en memoria. Su endpoint de persistencia se cerrará junto con el
-contrato de informes de Spring; mientras tanto no se mezclan con el evento de
-alerta ni se guardan en Python.
+Python usa el token del trabajo para descargar el MP4 y enviar
+`PUT /api/video-analysis/jobs/{jobId}/status` con `RUNNING` y después
+`SUCCEEDED` (campo `result` como objeto JSON) o `FAILED` (campo `error`).
+El resultado incluye los documentos de contexto. Si hay detección, Python
+envía primero `POST /api/detection-events` con el token de la cámara,
+`kind: INICIO` y `sequence: 1` (entero). El `eventId` vincula la alerta con el resultado.

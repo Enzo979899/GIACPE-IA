@@ -8,7 +8,7 @@
     "eventId": {"type": "string", "format": "uuid"},
     "situationId": {"type": "string", "format": "uuid"},
     "kind": {"enum": ["INICIO", "ACTUALIZACION", "FIN_SEGUIMIENTO"]},
-    "sequence": {"type": "object"},
+    "sequence": {"type": "integer", "minimum": 1},
     "cameraId": {"type": "string", "format": "uuid"},
     "detectionType": {"enum": ["GUN", "SMOKE", "FIRE", "FALL", "ASSAULT"]},
     "detectedAt": {"type": "string", "format": "date-time"},

@@ -9,6 +9,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from .domain import AnalysisJob
+from .infrastructure import SpringHttpGateway
 from .worker import run_payload
 
 
@@ -19,13 +21,27 @@ class AnalysisJobHandler(BaseHTTPRequestHandler):
         if self.path != "/api/analysis-jobs":
             self._respond(404, {"error": "Not found"})
             return
+        if "Transfer-Encoding" in self.headers or "Content-Length" not in self.headers:
+            self._respond(411, {"error": "Content-Length required"})
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            gateway = SpringHttpGateway.from_env()
+        except RuntimeError as error:
+            self._respond(503, {"error": str(error)})
+            return
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 65536:
+                raise ValueError("Invalid job envelope size")
             payload = json.loads(self.rfile.read(length))
-            job_id = str(payload["jobId"])
-            if not payload.get("videoDownloadUrl") or not payload.get("videoToken"):
-                raise ValueError("videoDownloadUrl and videoToken are required")
-        except (ValueError, KeyError, json.JSONDecodeError) as error:
+            if not isinstance(payload, dict) or payload.get("schemaVersion") != "1":
+                raise ValueError("Expected analysis-job v1")
+            job = AnalysisJob.from_dict(payload)
+            job_id = str(job.job_id)
+            expected_url = f"{gateway.base_url}/api/video-analysis/jobs/{job_id}/video"
+            if job.video_download_url != expected_url or not job.video_token:
+                raise ValueError("Expected the authenticated Spring video URL for this job")
+        except (ValueError, KeyError, TypeError) as error:
             self._respond(400, {"error": str(error)})
             return
 

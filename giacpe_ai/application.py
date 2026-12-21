@@ -25,7 +25,7 @@ class AnalysisCoordinator:
         """Procesa un trabajo sin dejar vídeos ni resultados en el contenedor."""
 
         with tempfile.TemporaryDirectory(prefix=f"giacpe-{job.job_id}-") as temporary:
-            video_path = Path(temporary) / f"{job.video_id}.video"
+            video_path = Path(temporary) / f"{job.video_id}.mp4"
             self._spring.download_video(job, video_path)
             results = self._run_analyzers(video_path, job)
 
@@ -96,7 +96,7 @@ class AnalysisCoordinator:
             "eventId": str(event_id),
             "situationId": str(situation_id),
             "kind": "INICIO",
-            "sequence": {"number": 1},
+            "sequence": 1,
             "cameraId": str(job.camera_id),
             "detectionType": signal.detection_type.upper(),
             "detectedAt": now_utc(),

@@ -1,9 +1,4 @@
-"""Entrada de un trabajo enviado por el orquestador de GIACPE.
-
-El transporte de entrada queda deliberadamente fuera de este módulo. En esta
-fase el trabajo llega por stdin; más adelante Spring podrá invocar este mismo
-caso de uso desde una cola o un mecanismo interno sin tocar los adaptadores.
-"""
+"""Ejecuta trabajos recibidos de Spring por HTTP o por stdin."""
 
 from __future__ import annotations
 
@@ -44,14 +39,15 @@ def run_payload(payload: dict) -> dict:
     job = AnalysisJob.from_dict(payload)
     gateway = SpringHttpGateway.from_env()
     try:
+        gateway.update_job_status(job, {"status": "RUNNING"})
         result = AnalysisCoordinator(configured_analyzers(), gateway).process(job)
+        gateway.update_job_status(job, {"status": "SUCCEEDED", "result": result})
     except Exception as error:
         gateway.update_job_status(job, {
             "status": "FAILED",
             "error": str(error)[:500],
         })
         raise
-    gateway.update_job_status(job, {"status": "SUCCEEDED", "result": result})
     return result
 
 

@@ -14,7 +14,7 @@ services:
       SPRING_VERIFY_TLS: ${SPRING_VERIFY_TLS:-true}
       NVIDIA_VISIBLE_DEVICES: all
     volumes:
-      - giacpe_ia_models:/app/models
+      - giacpe_ia_models:/app/models:ro
     depends_on:
       - roboflow
     networks:
@@ -35,7 +35,11 @@ services:
 
 volumes:
   giacpe_ia_models:
+    name: giacpe_ia_models
+    external: true
   giacpe_ia_roboflow_cache:
+    name: giacpe_ia_roboflow_cache
+    external: true
 
 networks:
   giacpe-ia-internal:

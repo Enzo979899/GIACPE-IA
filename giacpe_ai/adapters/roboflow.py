@@ -27,6 +27,8 @@ class RoboflowAnalyzer:
         from Guardian_Roboflow_Video import analizar_video
 
         result = analizar_video(video_path)
+        if not result["complete"]:
+            raise RuntimeError(result["error"] or "Roboflow no terminó de procesar el vídeo")
         signals = []
         for label, count in result.get("detectionsByClass", {}).items():
             alert_type = _CLASS_TO_ALERT.get(label.strip().lower())
