@@ -38,11 +38,11 @@ def configured_analyzers():
 
 def run_payload(payload: dict) -> dict:
     job = AnalysisJob.from_dict(payload)
-    gateway = SpringHttpGateway.from_env()
+    gateway = SpringHttpGateway.from_job(AnalysisJob.from_dict(payload))
     outbox = None
     started = False
     try:
-        gateway = SpringHttpGateway.from_env(job.camera_id)
+        gateway = SpringHttpGateway.from_job(job)
         outbox = PendingEventStore.from_env()
         if outbox.has_job(job.job_id):
             try:

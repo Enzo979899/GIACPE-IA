@@ -30,17 +30,15 @@ offline de `weapons-detection-t9v67/1`.
 
 ### Spring en IntelliJ y Python en Docker Desktop
 
-En el archivo local `.env` de GIACPE-AI configura:
+En el archivo local `.env` de GIACPE-AI configura la URL de Spring:
 
 ```dotenv
 SPRING_BASE_URL=http://host.docker.internal:8080
-SPRING_CAMERA_TOKEN=<token de la cámara activa de prueba>
 ```
 
-El token es el secreto de la cámara (32 bytes aleatorios en Base64 URL sin
-relleno, 43 caracteres). Configura su SHA-256 hexadecimal en Spring bajo
-`giacpe.detection-ingestion.camera-token-hashes.<UUID de cámara>`. Usa la misma
-cámara para la carga. No subas el token a Git. La URL de Spring debe coincidir
+Los trabajos de vídeo pregrabado reciben automáticamente de Spring un token
+interno de trabajo. No requieren `SPRING_CAMERA_TOKEN` ni una configuración
+manual por cámara. La URL de Spring debe coincidir
 con `GIACPE_VIDEO_DOWNLOAD_BASE_URL` del backend. El valor predeterminado
 de `GIACPE_AI_BASE_URL` en Spring es `http://localhost:8090`.
 

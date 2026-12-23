@@ -39,7 +39,7 @@ class SpringHttpGateway:
         self.verify_tls = verify_tls
 
     @classmethod
-    def from_env(cls, camera_id: UUID | None = None) -> "SpringHttpGateway":
+    def from_env(cls, camera_id: UUID | None = None, require_token: bool = True) -> "SpringHttpGateway":
         base_url = os.environ.get("SPRING_BASE_URL", "").strip()
         token = os.environ.get("SPRING_CAMERA_TOKEN", os.environ.get("SPRING_API_TOKEN", "")).strip()
         raw_tokens = os.environ.get("SPRING_CAMERA_TOKENS_JSON", "").strip()
@@ -57,7 +57,7 @@ class SpringHttpGateway:
                 token = tokens.get(str(camera_id), "").strip()
                 if not token:
                     raise RuntimeError("No hay token configurado para la cámara del trabajo")
-        if not base_url or (not token and not (raw_tokens and camera_id is None)):
+        if not base_url or (require_token and not token and not (raw_tokens and camera_id is None)):
             raise RuntimeError("SPRING_BASE_URL y un token de cámara son obligatorios")
         return cls(
             base_url=base_url,
@@ -65,6 +65,17 @@ class SpringHttpGateway:
             timeout_seconds=float(os.environ.get("SPRING_TIMEOUT_SECONDS", "60")),
             verify_tls=os.environ.get("SPRING_VERIFY_TLS", "true").lower() not in {"0", "false", "no"},
         )
+
+    @classmethod
+    def from_job(cls, job: AnalysisJob) -> "SpringHttpGateway":
+        base_url = os.environ.get("SPRING_BASE_URL", "").strip()
+        if not base_url or not job.video_token:
+            raise RuntimeError("El trabajo de vídeo no contiene credenciales internas")
+        gateway = cls(base_url=base_url, token=job.video_token,
+                      timeout_seconds=float(os.environ.get("SPRING_TIMEOUT_SECONDS", "60")),
+                      verify_tls=os.environ.get("SPRING_VERIFY_TLS", "true").lower() not in {"0", "false", "no"})
+        gateway._job_id = job.job_id
+        return gateway
 
     def download_video(self, job: AnalysisJob, destination: Path) -> None:
         headers = {}
@@ -78,7 +89,7 @@ class SpringHttpGateway:
         # reconocer una petición aceptada cuya respuesta se haya perdido.
         for attempt in range(3):
             try:
-                self._request_json(url, payload)
+                self._request_json(url, payload, headers=self._job_headers())
                 return
             except SpringRequestError as error:
                 if not error.retryable or attempt == 2:
@@ -93,12 +104,13 @@ class SpringHttpGateway:
         self._request_json(url, payload, token=job.video_token, method="PUT")
 
     def complete_delivery(self, job_id: UUID, result: dict) -> None:
-        self._request_json(f"{self.base_url}/api/detection-events/jobs/{job_id}/completion", result)
+        self._request_json(f"{self.base_url}/api/detection-events/jobs/{job_id}/completion", result,
+                           headers=self._job_headers())
 
     def upload_unassociated_evidence(self, item: dict) -> None:
         url = f"{self.base_url}/api/detection-events/jobs/{item['jobId']}/unassociated-evidence/{item['evidenceId']}"
         payload = {key: item.get(key) for key in ("kind", "mediaType", "source", "observation", "contentBase64")}
-        self._request_json(url, payload, method="PUT")
+        self._request_json(url, payload, method="PUT", headers=self._job_headers())
 
     def recover_job(self, job_id: UUID) -> dict:
         request = Request(f"{self.base_url}/api/detection-events/jobs/{job_id}/recovery",
@@ -120,20 +132,24 @@ class SpringHttpGateway:
         request = Request(
             url,
             data=evidence.content,
-            headers=self._headers({"Content-Type": evidence.media_type}),
+            headers=self._headers({"Content-Type": evidence.media_type, **self._job_headers()}),
             method=os.environ.get("SPRING_EVIDENCE_METHOD", "PUT").upper(),
         )
         self._open(request)
 
     def _request_json(self, url: str, payload: dict, token: str | None = None,
-                      method: str = "POST") -> None:
+                      method: str = "POST", headers: dict[str, str] | None = None) -> None:
         request = Request(
             url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=self._headers({"Content-Type": "application/json"}, token=token),
+            headers=self._headers({"Content-Type": "application/json", **(headers or {})}, token=token),
             method=method,
         )
         self._open(request)
+
+    def _job_headers(self) -> dict[str, str]:
+        job_id = getattr(self, "_job_id", None)
+        return {"X-GIACPE-Analysis-Job": str(job_id)} if job_id else {}
 
     def _request_to_file(self, url: str, headers: dict[str, str], destination: Path) -> None:
         request = Request(url, headers=self._headers(headers), method="GET")
