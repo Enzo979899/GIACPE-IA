@@ -96,13 +96,23 @@ class PendingEventStore:
             rows = db.execute("SELECT job_id,camera_id FROM batches ORDER BY rowid").fetchall()
         return [(UUID(job), UUID(camera)) for job, camera in rows]
 
+    def pending_jobs(self) -> list[dict]:
+        """Returns accepted job envelopes that still have delivery batches."""
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT a.payload
+                FROM accepted_jobs a JOIN batches b ON b.job_id = a.job_id
+                ORDER BY a.rowid
+            """).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
     def has_job(self, job_id: UUID) -> bool:
         with self._connect() as db:
             return db.execute("SELECT 1 FROM batches WHERE job_id=?", (str(job_id),)).fetchone() is not None
 
     def remember_job(self, payload: dict) -> None:
-        """Registra el trabajo antes del 202, sin persistir el token del vídeo."""
-        sanitized = {key: value for key, value in payload.items() if key != "videoToken"}
+        """Registra el trabajo antes del 202 para poder recuperar sus entregas."""
+        sanitized = dict(payload)
         job_id, camera_id = str(UUID(str(payload["jobId"]))), str(UUID(str(payload["cameraId"])))
         encoded = json.dumps(sanitized, ensure_ascii=False, sort_keys=True)
         with self._connect() as db:

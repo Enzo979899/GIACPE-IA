@@ -445,6 +445,7 @@ class AnalysisCoordinator:
     ) -> dict:
         # La prioridad no se envía: Spring la calcula con su propia política.
         payload = {
+            "jobId": str(job.job_id),
             "eventId": str(event_id),
             "situationId": str(situation_id),
             "kind": "INICIO",

@@ -54,9 +54,10 @@ class JobRunner:
         self._start(job_id, lambda: run_payload(payload))
 
     def recover_once(self) -> None:
-        for job_id, camera_id in self.store.pending():
-            self._start(job_id, lambda job=job_id, camera=camera_id:
-                        self.store.deliver(job, SpringHttpGateway.from_env(camera)))
+        for payload in self.store.pending_jobs():
+            job = AnalysisJob.from_dict(payload)
+            self._start(job.job_id, lambda item=job:
+                        self.store.deliver(item.job_id, SpringHttpGateway.from_job(item)))
         for payload in self.store.accepted_jobs():
             job_id = UUID(str(payload["jobId"]))
             if self.store.has_job(job_id):
@@ -93,7 +94,7 @@ class AnalysisJobHandler(BaseHTTPRequestHandler):
             self._respond(411, {"error": "Content-Length required"})
             return
         try:
-            gateway = SpringHttpGateway.from_env()
+            gateway = SpringHttpGateway.from_env(require_token=False)
         except RuntimeError as error:
             self._respond(503, {"error": str(error)})
             return
@@ -105,7 +106,6 @@ class AnalysisJobHandler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict) or payload.get("schemaVersion") != "1":
                 raise ValueError("Expected analysis-job v1")
             job = AnalysisJob.from_dict(payload)
-            SpringHttpGateway.from_env(job.camera_id)
             job_id = str(job.job_id)
             expected_url = f"{gateway.base_url}/api/video-analysis/jobs/{job_id}/video"
             if job.video_download_url != expected_url or not job.video_token:
@@ -114,7 +114,7 @@ class AnalysisJobHandler(BaseHTTPRequestHandler):
             self._respond(400, {"error": str(error)})
             return
         except RuntimeError:
-            self._respond(503, {"error": "Camera credentials are not configured"})
+            self._respond(503, {"error": "Las credenciales internas del trabajo no están configuradas"})
             return
 
         try:
