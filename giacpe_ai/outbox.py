@@ -37,6 +37,13 @@ class PendingEventStore:
                     job_id TEXT PRIMARY KEY, camera_id TEXT NOT NULL, payload TEXT NOT NULL
                 );
             """)
+            # Versiones anteriores guardaban la credencial junto al sobre.
+            # Actualizar solo los metadatos: los lotes y sus IDs siguen intactos.
+            for job_id, raw in db.execute("SELECT job_id,payload FROM accepted_jobs").fetchall():
+                payload = json.loads(raw)
+                if "videoToken" in payload:
+                    db.execute("UPDATE accepted_jobs SET payload=? WHERE job_id=?",
+                               (self._persistent_payload(payload), job_id))
         if os.name != "nt":
             os.chmod(path, 0o600)
 
@@ -112,15 +119,20 @@ class PendingEventStore:
 
     def remember_job(self, payload: dict) -> None:
         """Registra el trabajo antes del 202 para poder recuperar sus entregas."""
-        sanitized = dict(payload)
         job_id, camera_id = str(UUID(str(payload["jobId"]))), str(UUID(str(payload["cameraId"])))
-        encoded = json.dumps(sanitized, ensure_ascii=False, sort_keys=True)
+        encoded = self._persistent_payload(payload)
         with self._connect() as db:
             previous = db.execute("SELECT camera_id,payload FROM accepted_jobs WHERE job_id=?", (job_id,)).fetchone()
-            if previous is not None and previous != (camera_id, encoded):
+            if previous is not None and (previous[0], self._persistent_payload(json.loads(previous[1]))) != (camera_id, encoded):
                 raise ValueError("El identificador del trabajo ya tiene otros datos")
             db.execute("INSERT OR IGNORE INTO accepted_jobs(job_id,camera_id,payload) VALUES(?,?,?)",
                        (job_id, camera_id, encoded))
+
+    @staticmethod
+    def _persistent_payload(payload: dict) -> str:
+        # La copia en memoria del llamante conserva el token para la ejecución inicial.
+        return json.dumps({key: value for key, value in payload.items() if key != "videoToken"},
+                          ensure_ascii=False, sort_keys=True)
 
     def accepted_jobs(self) -> list[dict]:
         with self._connect() as db:

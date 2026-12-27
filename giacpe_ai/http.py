@@ -54,10 +54,9 @@ class JobRunner:
         self._start(job_id, lambda: run_payload(payload))
 
     def recover_once(self) -> None:
-        for payload in self.store.pending_jobs():
-            job = AnalysisJob.from_dict(payload)
-            self._start(job.job_id, lambda item=job:
-                        self.store.deliver(item.job_id, SpringHttpGateway.from_job(item)))
+        for job_id, camera_id in self.store.pending():
+            self._start(job_id, lambda identifier=job_id, camera=camera_id:
+                        self.store.deliver(identifier, SpringHttpGateway.from_env(camera)))
         for payload in self.store.accepted_jobs():
             job_id = UUID(str(payload["jobId"]))
             if self.store.has_job(job_id):
