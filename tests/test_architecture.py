@@ -177,11 +177,11 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(result["models"], list(requested))
 
     @patch("giacpe_ai.worker.configured_analyzers")
-    @patch("giacpe_ai.worker.SpringHttpGateway.from_env")
-    def test_worker_reports_progress_and_structured_result(self, from_env, configured):
+    @patch("giacpe_ai.worker.SpringHttpGateway.from_job")
+    def test_worker_reports_progress_and_structured_result(self, from_job, configured):
         gateway = FakeGateway()
         gateway.update_job_status = Mock()
-        from_env.return_value = gateway
+        from_job.return_value = gateway
         configured.return_value = [FakeAnalyzer("roboflow", ModelResult(
             model_id="roboflow", signals=(Signal("GUN", 0.9, "roboflow"),),
         ))]
