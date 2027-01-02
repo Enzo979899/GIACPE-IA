@@ -165,6 +165,10 @@ Spring ← estados, detecciones, evidencias, informe ← Python
 
 El receptor HTTP acepta el sobre `analysis-job` v1 (JSON de hasta 64 KiB con Content-Length). El HTTP 202 confirma la aceptación del trabajo, no el resultado final. Python devuelve los eventos de detección y su seguimiento normalizado; Spring es responsable de la persistencia, la prioridad y el estado operativo. Las evidencias sin una asociación inequívoca se conservan como no asociadas al trabajo.
 
+Para la reproducción visual, Python convierte los recuadros observados por YOLO11m y Roboflow a coordenadas relativas del vídeo y entrega lotes de hasta 200 observaciones a `PUT /api/video-analysis/jobs/{id}/detections/{sequence}` con el token del trabajo. Cada observación contiene identificador estable, índice de fotograma, segundo relativo, tipo, modelo, confianza y rectángulo `[xMin, yMin, xMax, yMax]`. PyAV obtiene los tiempos de presentación del MP4, incluidos vídeos de frecuencia variable; si no está instalado, se usa la frecuencia nominal. El resultado contextual de Qwen permanece separado de cada recuadro.
+
+YOLO11m y Roboflow publican los lotes durante el procesamiento, con secuencias crecientes para todo el trabajo. También envían a `PUT /api/video-analysis/jobs/{id}/progress` el segundo cubierto cada cinco segundos de vídeo, aunque no haya recuadros. La fase `CONTEXT` indica que Qwen está revisando el resultado. Despliega primero el backend con las migraciones V44 y V45, después este worker y finalmente el frontend; las pruebas locales sin modelos usan dobles y deben complementarse con un vídeo real en el host GPU.
+
 La cola SQLite conserva los sobres sin token de vídeo y las entregas pendientes, reutilizando identificadores en los reintentos. Para recuperar un trabajo cuyo token de vídeo ya no está en memoria, Python solicita a Spring un token nuevo mediante su autenticación de cámara. Mantener una única instancia del worker y conservar su volumen.
 
 ## Pruebas
