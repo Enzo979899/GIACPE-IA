@@ -13,6 +13,7 @@ class Observation:
     second: float
     box: tuple[float, float, float, float]
     confidence: float | None = None
+    frame: int | None = None
 
 
 @dataclass(frozen=True)

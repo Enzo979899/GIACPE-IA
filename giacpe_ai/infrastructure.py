@@ -103,6 +103,31 @@ class SpringHttpGateway:
         ).format(job_id=job.job_id)
         self._request_json(url, payload, token=job.video_token, method="PUT")
 
+    def send_visual_detections(self, job: AnalysisJob, sequence: int, payload: list[dict]) -> None:
+        url = f"{self.base_url}/api/video-analysis/jobs/{job.job_id}/detections/{sequence}"
+        for attempt in range(3):
+            try:
+                self._request_json(url, payload, token=job.video_token, method="PUT")
+                return
+            except SpringRequestError as error:
+                if not error.retryable or attempt == 2:
+                    raise
+                time.sleep(0.25 * (2 ** attempt))
+
+    def send_progress(self, job: AnalysisJob, sequence: int, model: str,
+                      phase: str, processed_second: float) -> None:
+        url = f"{self.base_url}/api/video-analysis/jobs/{job.job_id}/progress"
+        payload = {"sequence": sequence, "model": model, "phase": phase,
+                   "processedSecond": processed_second}
+        for attempt in range(3):
+            try:
+                self._request_json(url, payload, token=job.video_token, method="PUT")
+                return
+            except SpringRequestError as error:
+                if not error.retryable or attempt == 2:
+                    raise
+                time.sleep(0.25 * (2 ** attempt))
+
     def complete_delivery(self, job_id: UUID, result: dict) -> None:
         self._request_json(f"{self.base_url}/api/detection-events/jobs/{job_id}/completion", result,
                            headers=self._job_headers())

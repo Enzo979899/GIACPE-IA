@@ -19,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import cv2
+from giacpe_ai.video_timing import frame_seconds
 
 MODELO = os.getenv("ROBOFLOW_MODEL_ID", "weapons-detection-t9v67/1")
 SERVIDOR = os.getenv("ROBOFLOW_INFERENCE_URL", "http://roboflow:9001/infer/object_detection")
@@ -78,6 +79,7 @@ def analizar_video(video_path: Path, frame_callback=None) -> dict:
     class_counts = Counter()
     frames_with_detection = 0
     frame_number = 0
+    times = frame_seconds(video_path, fps)
     error = None
     started = time.perf_counter()
     try:
@@ -92,7 +94,7 @@ def analizar_video(video_path: Path, frame_callback=None) -> dict:
                 class_counts.update(str(item.get("class", "unknown")) for item in predictions)
             record = {
                 "frame": frame_number,
-                "second": round((frame_number - 1) / fps, 3),
+                "second": next(times, (frame_number - 1) / fps),
                 "predictions": predictions,
             }
             if frame_callback is None:
@@ -109,6 +111,7 @@ def analizar_video(video_path: Path, frame_callback=None) -> dict:
     except Exception as exc:
         error = str(exc)
     finally:
+        times.close()
         capture.release()
 
     complete = error is None and (estimated == 0 or frame_number == estimated)

@@ -10,7 +10,7 @@ from itertools import groupby
 from dataclasses import replace
 from pathlib import Path
 from typing import Iterable
-from uuid import UUID
+from uuid import UUID, NAMESPACE_URL, uuid5
 
 from .domain import AnalysisJob, ContextDocument, Evidence, ModelResult, Signal, new_event_id, now_utc
 from .ports import Analyzer, SpringGateway
@@ -29,6 +29,9 @@ class AnalysisCoordinator:
         self._spring = spring
         self._outbox = outbox
         self.delivery_queued = False
+        self._visual_sequence = 0
+        self._progress_sequence = 0
+        self._visual_dimensions = None
 
     def process(self, job: AnalysisJob) -> dict:
         """Procesa un trabajo sin dejar vídeos ni resultados en el contenedor."""
@@ -394,7 +397,55 @@ class AnalysisCoordinator:
             "kind": item.kind, "mediaType": item.media_type, "source": item.source, "observation": observation,
             "contentBase64": base64.b64encode(item.content).decode("ascii")}}
 
+    def _send_visual_detections(self, job: AnalysisJob, video_path: Path,
+                                results: tuple[ModelResult, ...]) -> None:
+        if not any(result.observations for result in results):
+            return
+        sender = getattr(self._spring, "send_visual_detections", None)
+        if sender is None:
+            return
+        if self._visual_dimensions is None:
+            import cv2
+            capture = cv2.VideoCapture(str(video_path))
+            try:
+                width = float(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+                height = float(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+                if not capture.isOpened() or width <= 0 or height <= 0:
+                    raise ValueError("Cannot determine video dimensions")
+                self._visual_dimensions = (width, height)
+            finally:
+                capture.release()
+        width, height = self._visual_dimensions
+        batch = []
+        for result in results:
+            for observation in result.observations:
+                x1, y1, x2, y2 = observation.box
+                box = [max(0.0, min(1.0, value / dimension)) for value, dimension in
+                       zip((x1, y1, x2, y2), (width, height, width, height))]
+                if box[0] >= box[2] or box[1] >= box[3]:
+                    continue
+                identity = f"{job.job_id}:{result.model_id}:{observation.frame}:{observation.second:.6f}:{observation.detection_type}:{observation.box}"
+                batch.append({"id": str(uuid5(NAMESPACE_URL, identity)), "frame": observation.frame,
+                              "second": observation.second, "type": observation.detection_type,
+                              "model": result.model_id, "confidence": observation.confidence, "box": box})
+                if len(batch) == 200:
+                    sender(job, self._visual_sequence, batch)
+                    self._visual_sequence += 1
+                    batch = []
+        if batch:
+            sender(job, self._visual_sequence, batch)
+            self._visual_sequence += 1
+
+    def _send_progress(self, job: AnalysisJob, model: str, phase: str, second: float) -> None:
+        sender = getattr(self._spring, "send_progress", None)
+        if sender is not None:
+            sender(job, self._progress_sequence, model, phase, second)
+            self._progress_sequence += 1
+
     def _run_analyzers(self, video_path: Path, job: AnalysisJob) -> tuple[ModelResult, ...]:
+        self._visual_sequence = 0
+        self._progress_sequence = 0
+        self._visual_dimensions = None
         requested = set(job.requested_models)
         selected = (
             analyzer
@@ -404,9 +455,43 @@ class AnalysisCoordinator:
         selected = tuple(selected)
         ordinary = [analyzer for analyzer in selected if not callable(getattr(type(analyzer), "analyze_with_candidates", None))]
         advisers = [analyzer for analyzer in selected if callable(getattr(type(analyzer), "analyze_with_candidates", None))]
-        results = [analyzer.analyze(video_path, job) for analyzer in ordinary]
+        results = []
+        for analyzer in ordinary:
+            model_id = analyzer.model_id
+            self._send_progress(job, model_id, "STARTED", 0)
+            pending = []
+            last_reported = 0.0
+            covered = 0.0
+
+            def on_frame(second, observations):
+                nonlocal last_reported, covered, pending
+                covered = max(covered, second)
+                pending.extend(observations)
+                if len(pending) >= 200 or second - last_reported >= 5:
+                    if pending:
+                        self._send_visual_detections(job, video_path,
+                                                     (ModelResult(model_id, observations=tuple(pending)),))
+                        pending = []
+                    self._send_progress(job, model_id, "RUNNING", covered)
+                    last_reported = second
+
+            progressive = (getattr(analyzer, "analyze_with_progress", None)
+                           if callable(getattr(type(analyzer), "analyze_with_progress", None))
+                           and "analyze" not in vars(analyzer) else None)
+            if progressive is not None:
+                result = progressive(video_path, job, on_frame)
+                if pending:
+                    self._send_visual_detections(job, video_path,
+                                                 (ModelResult(model_id, observations=tuple(pending)),))
+            else:
+                result = analyzer.analyze(video_path, job)
+                self._send_visual_detections(job, video_path, (result,))
+            results.append(result)
+            self._send_progress(job, model_id, "COMPLETED", result.duration_seconds or covered)
         for adviser in advisers:
+            self._send_progress(job, adviser.model_id, "CONTEXT", 0)
             results.append(adviser.analyze_with_candidates(video_path, job, tuple(results)))
+            self._send_progress(job, adviser.model_id, "COMPLETED", 0)
         # Spring solicita este evaluador para los vídeos. Si no está configurado,
         # su ausencia tampoco debe convertirse en una confirmación automática.
         qwen_id = "qwen3-vl-2b-instruct"

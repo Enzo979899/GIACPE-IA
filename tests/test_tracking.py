@@ -268,4 +268,4 @@ class ObjectTrackerTests(unittest.TestCase):
         cv2.VideoCapture.return_value.get.return_value = 30
         with patch.dict("sys.modules", {"ultralytics": ultralytics, "cv2": cv2}):
             result = Yolo11mAnalyzer(Path("model.pt")).analyze(Path("video.mp4"), Mock())
-        self.assertEqual(result.observations, (Observation("GUN", 0, (0, 1, 10, 9), 0.9),))
+        self.assertEqual(result.observations, (Observation("GUN", 0, (0, 1, 10, 9), 0.9, 0),))
